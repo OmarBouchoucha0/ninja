@@ -3,6 +3,13 @@ package main
 import "core:fmt"
 import rl "vendor:raylib"
 
+Input :: enum {
+	RIGHT,
+	LEFT,
+	JUMP,
+	ATTACK,
+}
+
 NinjaState :: enum {
 	IDLE,
 	ATTACK,
@@ -26,9 +33,6 @@ Animation :: struct {
 	animationState: AnimationState,
 }
 
-NinjaAnimations :: struct {
-	idle: Animation,
-}
 
 EntityType :: enum {
 	REMOVED,
@@ -37,10 +41,13 @@ EntityType :: enum {
 
 Entity :: struct {
 	pos:        rl.Vector2,
+	velocity:   rl.Vector2,
 	hitbox:     rl.Vector2,
 	type:       EntityType,
 	state:      NinjaState,
-	animations: NinjaAnimations,
+	prevState:  NinjaState,
+	grounded:   bool,
+	animations: [NinjaState]Animation,
 	texture:    rl.Texture2D,
 }
 
@@ -66,23 +73,53 @@ remove_entity :: proc(entities: ^[MAX_ENTITIES]Entity, id: int) {
 	entities[id].type = .REMOVED
 }
 
-load_ninja_idle_animations :: proc(ninja: ^Entity) {
-	idle_frame_count := 8
-	ninja.animations.idle.animationState.frameCount = idle_frame_count
-	ninja.animations.idle.animationState.duration = 100
-	idle: [20]rl.Texture2D
-	for i in 0 ..< idle_frame_count {
-		path := fmt.ctprintf(
-			"/home/omar/Work/ninja/assets/Pixel_DarkNinja_32px/frames/Idle/%02d.png",
-			i + 1,
-		)
-		idle[i] = rl.LoadTexture(path)
+input :: proc(dt: f32, entities: ^[MAX_ENTITIES]Entity) {
+	ninja := &entities[PLAYER_ID]
+
+	ninja.state = .IDLE
+	if (rl.IsKeyDown(.A)) {
+		ninja.pos.x -= dt * ninja.velocity.x
+		ninja.state = .MOVE
 	}
-	ninja.animations.idle.textures = idle
+	if (rl.IsKeyDown(.D)) {
+		ninja.pos.x += dt * ninja.velocity.x
+		ninja.state = .MOVE
+	}
+}
+
+load_ninja_animation :: proc(
+	formatted_path: string,
+	ninja: ^Entity,
+	type: NinjaState,
+	frame_count: int,
+	duration: f32,
+) {
+	ninja.animations[type].animationState.frameCount = frame_count
+	ninja.animations[type].animationState.duration = duration
+	textures: [20]rl.Texture2D
+	for i in 0 ..< frame_count {
+		path := fmt.ctprintf(formatted_path, i + 1)
+		textures[i] = rl.LoadTexture(path)
+	}
+	ninja.animations[type].textures = textures
 }
 
 load_ninja_animations :: proc(ninja: ^Entity) {
-	load_ninja_idle_animations(ninja)
+	load_ninja_animation(
+		"/home/omar/Work/ninja/assets/Pixel_DarkNinja_32px/frames/Idle/%02d.png",
+		ninja,
+		.IDLE,
+		8,
+		0.075,
+	)
+
+	load_ninja_animation(
+		"/home/omar/Work/ninja/assets/Pixel_DarkNinja_32px/frames/Move/%02d.png",
+		ninja,
+		.MOVE,
+		8,
+		0.075,
+	)
 }
 
 update_animation_state :: proc(dt: f32, animation_state: ^AnimationState) {
@@ -94,9 +131,29 @@ update_animation_state :: proc(dt: f32, animation_state: ^AnimationState) {
 	}
 }
 
+reset_animation_state :: proc(animation_state: ^AnimationState) {
+	animation_state.frame = 0
+	animation_state.timer = 0
+}
+
+reset_all_animation_states :: proc(entity: ^Entity) {
+	for &anim in entity.animations {
+		reset_animation_state(&anim.animationState)
+	}
+}
+
 play_ninja_animations :: proc(dt: f32, ninja: ^Entity) {
-	update_animation_state(dt, &ninja.animations.idle.animationState)
-	ninja.texture = ninja.animations.idle.textures[ninja.animations.idle.animationState.frame]
+
+	animation := ninja.animations[ninja.state].animationState
+	reset_all_animation_states(ninja)
+	ninja.animations[ninja.state].animationState = animation
+	update_animation_state(dt, &ninja.animations[ninja.state].animationState)
+	ninja.texture =
+		ninja.animations[ninja.state].textures[ninja.animations[ninja.state].animationState.frame]
+}
+
+animations :: proc(dt: f32, entities: ^[MAX_ENTITIES]Entity) {
+	play_ninja_animations(dt, &entities[PLAYER_ID])
 }
 
 draw_entities :: proc(entities: [MAX_ENTITIES]Entity) {
@@ -114,14 +171,23 @@ draw_entities :: proc(entities: [MAX_ENTITIES]Entity) {
 	}
 }
 
+draw :: proc(dt: f32, entities: ^[MAX_ENTITIES]Entity) {
+	animations(dt, entities)
+	draw_entities(entities^)
+
+	rl.DrawFPS(2, 2)
+}
+
 main :: proc() {
 	rl.InitWindow(800, 600, "ninja")
 	defer rl.CloseWindow()
+	rl.SetTargetFPS(60)
 
 	entities: [MAX_ENTITIES]Entity
 	ninja: Entity
 	ninja.pos.x = 200
 	ninja.pos.y = 200
+	ninja.velocity.x = 200
 	ninja.hitbox.x = 64
 	ninja.hitbox.y = 64
 	load_ninja_animations(&ninja)
@@ -130,11 +196,10 @@ main :: proc() {
 	dt: f32
 	for !rl.WindowShouldClose() {
 		dt = rl.GetFrameTime()
-
-		play_ninja_animations(dt, &entities[PLAYER_ID])
+		input(dt, &entities)
 		rl.BeginDrawing()
-		rl.ClearBackground(rl.BLACK)
-		draw_entities(entities)
+		rl.ClearBackground(rl.LIGHTGRAY)
+		draw(dt, &entities)
 		rl.EndDrawing()
 	}
 }
